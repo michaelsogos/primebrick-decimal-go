@@ -36,6 +36,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Install psql — the parity oracle client
+        # the pinned golang image carries no postgresql-client; the parity
+        # harness drives psql batch sessions — server-side text production,
+        # dumb-pipe client (wire protocol v3 stable since 2003)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends postgresql-client
+
       - name: Install enforcement tools (pinned exact)
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
