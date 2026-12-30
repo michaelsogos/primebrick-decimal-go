@@ -7,6 +7,13 @@
 # is needed). Zero artifacts in the checkout: the NTFS wall (write 90x,
 # read-back 447x — RS-W62) never gets paid because Go writes nothing here.
 #
+# Oracle lifecycle (GO-W01b): the PG parity harness is fail-closed, so the
+# chain NEEDS a live PostgreSQL 18 oracle. This wrapper auto-provisions an
+# ephemeral postgres:18.4 container per run — --rm, unique name, killed in
+# the EXIT trap whatever happens. Zero persistent state, zero manual
+# management, zero orphans by construction. Concurrent chain runs get
+# independent oracles (unique names).
+#
 # Host-side glue, Windows machine doctrine: resolves its own repo location,
 # works identically for the machine checkout and any lane clone.
 # Byte-equivalent across the go lane library repos — self-locating, never
@@ -32,11 +39,27 @@ case "$WIN_ROOT" in
 esac
 
 IMAGE="${REPO_NAME}:dev"
-MSYS_NO_PATHCONV=1 docker run --rm \
-  -v "D:/git/primebrick:/ws" \
-  -v primebrick-go-modcache:/go-modcache \
-  -v primebrick-go-buildcache:/go-buildcache \
-  -e GOMODCACHE=/go-modcache \
-  -e GOCACHE=/go-buildcache \
-  -w "/ws/${REL}" \
-  "$IMAGE" bash scripts/chain.sh "$@"
+NETWORK="primebrick-decimal-test"
+ORACLE="pbdg-oracle-$$-${RANDOM}"
+
+cleanup() {
+  MSYS_NO_PATHCONV=1 docker stop "$ORACLE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+MSYS_NO_PATHCONV=1 docker network inspect "$NETWORK" >/dev/null 2>&1   || MSYS_NO_PATHCONV=1 docker network create "$NETWORK" >/dev/null
+
+echo "chain-container: provisioning ephemeral oracle $ORACLE"
+MSYS_NO_PATHCONV=1 docker run -d --rm --name "$ORACLE" --network "$NETWORK"   -e POSTGRES_PASSWORD=postgres postgres:18.4 >/dev/null
+
+READY=0
+for _ in $(seq 1 30); do
+  if MSYS_NO_PATHCONV=1 docker exec "$ORACLE" pg_isready -U postgres >/dev/null 2>&1; then READY=1; break; fi
+  sleep 1
+done
+if [ "$READY" != "1" ]; then
+  echo "chain-container: oracle never became ready — chain RED by design (fail-closed)" >&2
+  exit 1
+fi
+
+MSYS_NO_PATHCONV=1 docker run --rm   --network "$NETWORK"   -e "PBDG_PG_DSN=host=$ORACLE user=postgres password=postgres dbname=postgres"   -v "D:/git/primebrick:/ws"   -v primebrick-go-modcache:/go-modcache   -v primebrick-go-buildcache:/go-buildcache   -e GOMODCACHE=/go-modcache   -e GOCACHE=/go-buildcache   -w "/ws/${REL}"   "$IMAGE" bash scripts/chain.sh "$@"
