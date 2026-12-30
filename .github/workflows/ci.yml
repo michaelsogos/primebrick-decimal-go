@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+jobs:
+  chain:
+    runs-on: ubuntu-latest
+
+    # The digest-pinned toolchain IS the CI runner — the same image the dev
+    # container doctrine pins locally. Fabrication measures what authoring
+    # measured, never a floating runner toolchain.
+    container:
+      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+
+    services:
+      # The live PG parity oracle — pinned, never floating. The parity harness
+      # arrives with the implementation wave; the service shape is born here
+      # so the harness never needs a CI redesign (decimal-rs ci.yml precedent).
+      # With a containerised job the oracle is reachable by service name.
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install enforcement tools (pinned exact)
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go install github.com/google/go-licenses/v2@v2.0.1
+          go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0
+
+      - name: Chain — fmt/vet/staticcheck/build/test-race/gosec/govulncheck/licenses/sbom/arch-lint
+        env:
+          # the parity harness will be fail-closed — without the oracle the
+          # chain is RED by design, never silently green (decimal-rs spec D2)
+          PBDG_PG_DSN: host=postgres port=5432 user=postgres password=postgres dbname=postgres
+        run: bash scripts/chain.sh
