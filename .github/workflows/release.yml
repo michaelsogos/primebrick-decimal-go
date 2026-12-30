@@ -17,6 +17,11 @@ on:
     tags:
       # glob pre-filter — strict vX.Y.Z + VERSION equality enforced below
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'tag to (re)publish, e.g. v3.0.0 — the recovery path after a failed run'
+        required: true
 
 permissions:
   contents: write # the GitHub Release IS the publication artifact
@@ -41,13 +46,20 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+    env:
+      # push events: github.ref_name IS the tag; dispatch: the input. One truth.
+      TAG: ${{ inputs.tag || github.ref_name }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v6 # sha256 repos require >= 6.0.3
+        with:
+          # dispatch measures the TAGGED content, never branch drift — the
+          # verify gate must pass on the exact bits being published
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Enforce tag contract
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
           echo "tag: $TAG"
           # strict v-prefixed semver — Go module physics, the only form that resolves
           if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
@@ -100,7 +112,6 @@ jobs:
         # proxy fetches from the git host on first request — seconds, not
         # instant — fail-closed after 5 minutes.
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
           mkdir /tmp/proxyproof && cd /tmp/proxyproof
           printf 'module proxyproof\n\ngo 1.27.5\n' > go.mod
           printf 'package main\n\nimport (\n\t"fmt"\n\tdecimal "github.com/michaelsogos/primebrick-decimal-go/v3"\n)\n\nfunc main() {\n\tfmt.Println(decimal.Div(1, 3))\n\tfmt.Println(decimal.Mul(decimal.Add("10.00", "0.50"), 3))\n}\n' > main.go
@@ -129,8 +140,16 @@ jobs:
       - name: GitHub Release — the human-facing publication artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gh resolves the target repository from the local git remote or
+          # GH_REPO — this job has no checkout, so without this the create
+          # cannot even know where to publish (v3.0.0 first-run lesson)
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          gh release create "$TAG" sbom.json \
-            --title "$TAG" \
-            --notes "primebrick-decimal-go $TAG — exact base-10 decimal arithmetic for Go, zero runtime dependencies, PostgreSQL parity proven live. Install: go get github.com/michaelsogos/primebrick-decimal-go/v3@$TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists — idempotent converge: refresh the SBOM asset"
+            gh release upload "$TAG" sbom.json --clobber
+          else
+            gh release create "$TAG" sbom.json               --title "$TAG"               --notes "primebrick-decimal-go $TAG — exact base-10 decimal arithmetic for Go, zero runtime dependencies, PostgreSQL parity proven live. Install: go get github.com/michaelsogos/primebrick-decimal-go/v3@$TAG"
+          fi
+          gh release view "$TAG" --json tagName,assets
