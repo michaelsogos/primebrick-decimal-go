@@ -75,24 +75,35 @@ shared linux-native volumes `primebrick-go-modcache`/`primebrick-go-buildcache`
 carry the caches — concurrency-safe in Go (measured), zero artifacts in the
 checkout.
 
-## Live PG parity harness (shape inherited from the decimal-rs spec D2)
+## Live PG parity harness
 
-The implementation wave brings `pg_parity` tests comparing every operation
-byte-exact against a real PostgreSQL — the database is the oracle, never
-frozen goldens. The tests will be **fail-closed**: without `PBDG_PG_DSN`
-they FAIL with instructions, never skip silently — the chain is RED by
-design whenever the oracle is unreachable. Canonical throwaway oracle:
+`parity_test.go` compares every operation against a real PostgreSQL 18 —
+the database is the oracle, never frozen goldens. The tests are
+**fail-closed**: without `PBDG_PG_DSN` they FAIL with instructions, never
+skip silently — the chain is RED by design whenever the oracle is
+unreachable. Division is the two-semantics world (user-ratified 2026-12-16):
+`DivSemantics(a, b, PostgreSql)` matches the oracle byte-exact — that is
+its contract; the `Div` exact default must be the same NUMBER scale-blind
+and never carry more scale than PG.
 
-```bash
-docker network create primebrick-decimal-test 2>/dev/null
-docker run -d --name primebrick-decimal-go-pg --network primebrick-decimal-test \
-  -e POSTGRES_PASSWORD=postgres postgres:18.4
-```
+Oracle access design (lane plan GO-W01b receipts): the harness drives
+`psql` batch sessions — the SERVER produces the text bytes, the client is
+a dumb pipe. A database driver would decode numeric itself: a layer that
+can lie inside the measurement chain. Zero Go module dependencies anywhere,
+forever. psql is `postgresql-client` in the dev image — wire protocol v3
+is stable since 2003 and the text output is produced by the server, not
+the client.
 
-then the chain runs with the network wiring and
-`PBDG_PG_DSN="host=primebrick-decimal-go-pg port=5432 user=postgres password=postgres dbname=postgres"`.
-In CI the oracle is a `postgres:18.4` service container — same shape, no
-manual wiring, reachable at `host=postgres` from the containerised job.
+**The oracle is auto-provisioned**: `chain-container.sh` starts an
+ephemeral `postgres:18.4` container per run (`--rm`, unique name, killed
+in the EXIT trap whatever happens) on the shared `primebrick-decimal-test`
+network, waits for readiness, and wires `PBDG_PG_DSN` into the chain
+container. Zero manual management, zero orphans by construction, concurrent
+chain runs get independent oracles. A manual oracle remains possible for
+debugging: run any PostgreSQL 18 reachable by the chain container and
+export `PBDG_PG_DSN` — see `parity_test.go` for the exact contract. In CI
+the oracle is a `postgres:18.4` service container — same shape, no manual
+wiring.
 
 ## GitFlow
 
