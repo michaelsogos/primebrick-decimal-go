@@ -15,6 +15,13 @@ WORKDIR /src
 # CGO_ENABLED=0). Tool versions resolved from proxy.golang.org on 2026-12-30;
 # every pin exact, never floating.
 FROM runtime AS dev
+# psql client — the PG parity harness drives the oracle through batch psql
+# sessions: the server produces the text bytes, the client is a dumb pipe
+# (lane plan GO-W01b receipts — a driver would decode numeric itself: a layer
+# that can lie inside the measurement chain). Debian bookworm ships
+# postgresql-client-15: wire protocol v3 is stable since 2003 and the text
+# output is produced by the SERVER — zero risk, measured by the harness.
+RUN apt-get update  && apt-get install -y --no-install-recommends postgresql-client  && rm -rf /var/lib/apt/lists/*
 RUN go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 \
  && go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0 \
  && go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 \
