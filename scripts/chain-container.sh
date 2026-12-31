@@ -40,7 +40,7 @@ esac
 
 IMAGE="${REPO_NAME}:dev"
 NETWORK="primebrick-decimal-test"
-ORACLE="pbdg-oracle-$$-${RANDOM}"
+ORACLE="spec-go-decimal-oracle-$$-${RANDOM}"
 
 cleanup() {
   MSYS_NO_PATHCONV=1 docker stop "$ORACLE" >/dev/null 2>&1 || true
@@ -50,7 +50,7 @@ trap cleanup EXIT
 MSYS_NO_PATHCONV=1 docker network inspect "$NETWORK" >/dev/null 2>&1   || MSYS_NO_PATHCONV=1 docker network create "$NETWORK" >/dev/null
 
 echo "chain-container: provisioning ephemeral oracle $ORACLE"
-MSYS_NO_PATHCONV=1 docker run -d --rm --name "$ORACLE" --network "$NETWORK"   -e POSTGRES_PASSWORD=postgres postgres:18.4 >/dev/null
+MSYS_NO_PATHCONV=1 docker run -d --rm --name "$ORACLE" --label com.docker.compose.project=prime-bricks-specs --network "$NETWORK"   -e POSTGRES_PASSWORD=postgres postgres:18.4 >/dev/null
 
 READY=0
 for _ in $(seq 1 30); do
@@ -62,4 +62,4 @@ if [ "$READY" != "1" ]; then
   exit 1
 fi
 
-MSYS_NO_PATHCONV=1 docker run --rm   --network "$NETWORK"   -e "PBDG_PG_DSN=host=$ORACLE user=postgres password=postgres dbname=postgres"   -v "D:/git/primebrick:/ws"   -v primebrick-go-modcache:/go-modcache   -v primebrick-go-buildcache:/go-buildcache   -e GOMODCACHE=/go-modcache   -e GOCACHE=/go-buildcache   -w "/ws/${REL}"   "$IMAGE" bash scripts/chain.sh "$@"
+MSYS_NO_PATHCONV=1 docker run --rm   --name "spec-go-chain-${REPO_NAME}-$$" --label com.docker.compose.project=prime-bricks-specs --network "$NETWORK"   -e "PBDG_PG_DSN=host=$ORACLE user=postgres password=postgres dbname=postgres"   -v "D:/git/primebrick:/ws"   -v primebrick-go-modcache:/go-modcache   -v primebrick-go-buildcache:/go-buildcache   -e GOMODCACHE=/go-modcache   -e GOCACHE=/go-buildcache   -w "/ws/${REL}"   "$IMAGE" bash scripts/chain.sh "$@"
